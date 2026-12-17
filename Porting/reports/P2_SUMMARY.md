@@ -1,30 +1,34 @@
 # P2 综合结论 — TB-J716F OpenABL 兼容性闭环
 
-依据五份 P2 分报告（签名兼容、设备状态、EDL 恢复、Linux 存储、板级适配）+ P1 基线（`b8ec565`、构建 SHA256 `cfa2c829…449c`）。全程只读/离线：未刷 ABL、未改 GPT/misc、未进 EDL、未跑 Sahara/fh_loader。
+依据：`P2_ABL_XBL_COMPATIBILITY.md`（签名/格式）、`P2_DEVICE_STATE.md`（设备未连）、`P2_EDL_RECOVERY.md`（恢复包）、`P2_LINUX_STORAGE_DESIGN.md`（存储选型）、`P2_BOARD_ADAPTATION.md`（板级）及 P1 四报告。本阶段只读：未刷机、未写分区、未进 EDL、未跑 Sahara/fh_loader。
 
-## 九问结论（CONFIRMED / LIKELY / UNKNOWN / BLOCKED）
-1. **能否合法兼容 Secure Boot 链？BLOCKED（当前证据）**——OpenABL 产物签名为全 0xFF 假签名、链为公开测试链 `qtestsign … NOT SECURE`，无法锚定融合根；无 OEM 私钥的合法路径未获证据支持。
-2. **是否需要特殊签名/原厂授权？LIKELY 需要**——除非本机 fuse 状态显示工程/测试模式（本轮无设备，未证）；禁止伪造/绕过。
-3. **ABL 镜像格式是否兼容？CONFIRMED**——四镜像同为 MBN v6，逐段 SHA384 全 PASS、同 ELF 结构/入口；偏差：@16 语义、OEM meta 全零、FV 512KiB vs 136KiB（XBL 是否校验均 UNKNOWN）。
-4. **EDL 恢复是否可靠？文件层 CONFIRMED、真机层 UNKNOWN→待验**——包文件齐全、哈希自洽（与清单一致）；历史实机成功仅文档自述二级证据（本地无原始日志，包内 port_trace 为无关旧厂商日志）；本轮握手未验，`abl_b` 是否由 EDL 补齐未证。完整恢复的“可信度”评级：离线证据强、实机复现待授权验证（见 EDL 报告四级表）。
-5. **Linux 首启存储方案？推荐外置可移除 ESP**：SD(D) 优先、USB(A) 次之（零内部写入）；userdata 镜像(B) 限可清机；新建内部 ESP(C) 最后，树内无安装器接线（`GptInstallAfterUserdata` 仅库函数）。
-6. **Android 原生启动能否保留？LIKELY（设计层面）**——OpenABL 保留高通原生链（BootLinux/AVB/槽位），但须以实际能进 XBL 的 ABL 为前提；当前签名层 BLOCKED，故整体亦 BLOCKED 于签名。
-7. **需改哪些 OpenABL 文件？板级小改，未定（证据到位前不动）**：可能涉及 `Core/Soc.c`（qcom,kona 模型可见，属宽化、建议不改）、显示旋转默认、USB SCHG PMIC index（须日志证据，禁止盲改）。签名问题不在树内可解范围。
-8. **是否需新增 J716F 专用设备配置？LIKELY 需要（若能进链）**：板级三头号未证点=旋转 270° 猜测、VBUS=SCHG@PMIC1 vs SMB5@PM8150B(sid2)、按键 scan code 译码；PanelLines 不得移植他机值。
-9. **是否存在无法绕过的技术阻塞？是——当前为签名信任层**：格式已全等，但假签名+公开测试链在 fuse 锁定量产机上按 qtestsign 自述会被拒绝。这是唯一决定性阻塞；其余（DTB 模型、旋转、VBUS）均为可实验项。
+## 1. 已确认（CONFIRMED）
+- **镜像格式兼容**：原厂 abl/xbl/xbl_config 与 OpenABL 产物均为 MBN v6，哈希表/段布局/入口全等，逐段 SHA384 复核全 PASS（签名报告）。P1 的“MBN 版本未知”阻塞就此关闭；分区几何（abl 1MiB×2、misc 1MiB）亦已对齐。
+- **EDL 文件侧完整**：ZUI 15.0.485 包 programmer/contents/37 XML/工具哈希复算自洽，官方流程（Sahara ID13 + fh_loader）与工具包脚本一致；含厂商旧日志（36.469s 成功，与本项目记录无关）。
+- **Linux 存储路线有据**：SD/USB 外置 FAT32 ESP 零内部写入可作首启验证（存储报告）；SD 优先、USB 次之（VBUS 疑点见下）。
+- **板级物理事实已取到 DTB 层**：RM69380 EDO 双 DSI cmd 面板、无 rotation 属性、cont_splash_region@9c000000、DWC3@0xa600000、PM8150 PON/physical 按键、PM8150B 侧 SMB5 VBUS 链、根 compatible `qcom,kona`（与 OpenABL `qcom,sm8250` 模型表不交叠）。
 
-## 设备与恢复（摘要）
-- 设备三接口缺席（BLOCKED 于连接）：adb/fastboot 走 SDK 全路径皆空、PnP 无 VID_05C6；报告内附连接后只读命令清单（getprop/getvar，禁止写命令）。
-- EDL 恢复流程（官方形态）：Sahara ID13 上载 `prog_firehose_ddr.elf` → fh_loader `--contentsxml --setactivepartition=1 --memoryname=ufs --reset`；主流程绝不引用 WIPE/BLANK XML（会清 devinfo 重锁）。工具包预写只读读 GPT+容量校验设计真实可复现，但本轮未执行。
+## 2. 关键问答（标记：CONFIRMED / LIKELY / UNKNOWN / BLOCKED）
+1. **OpenABL 能否合法兼容 Secure Boot 链？** **BLOCKED**（当前证据）：qtestsign 产物签名为全 0xFF 假签名、链为公开密钥 NOT SECURE 测试链（PKCS#1，与原厂 PSS 链异源），v6 OEM meta 全零（含疑似 SW_ID 字段）、`@16` 语义偏差。融合量产机默认拒受与 qtestsign 自述一致。
+2. **是否需要特殊签名/原厂授权？** **LIKELY 需要**，除非取证证明本机处于工程/测试模式（XBL 只验哈希）——无任何本机证据，不得假定。不伪造 OEM 签名、不绕过。
+3. **ABL 镜像格式是否兼容？** **CONFIRMED**（除 @16 偏差与 meta 归零两处已标注）。
+4. **EDL 恢复能力？** 文件完整性 **CONFIRMED**；工具可运行仅哈希级 **LIKELY**；握手 **UNKNOWN**（无设备、本轮禁做）；全量恢复本轮**未验**；2026-11-05 历史成功为二级证据（工具包 `logs/` 无原件日志复核）。另：rawprogram 只实写 abl_a，abl_b 补齐路径未证。
+5. **Linux 首次启动存储？** SD ESP（方案 D）优先、USB（A）次之，皆零写入；B 限可清机，C 最后（且 `GptInstallAfterUserdata` 树内无安装接线，须自研 GPT 工具）。
+6. **Android 原生启动保留？** 设计上 **LIKELY**（原生链路完整保留），实机未验；`GetMemoryLimit` 禁用等补丁行为待启动实验。
+7. **需改哪些 OpenABL 文件？** 尚不到改代码阶段。格式层零改即可（v6 已对齐）；待取证后候选点：板级旋转默认值（或靠手动档）、模型表是否增补 kona（建议不改、走 firmware-default）、USB VBUS 策略（先取证再定，禁止盲改 PMIC index）、签名路线（qtestsign 之外须 OEM 授权或先证工程模式）。
+8. **是否需新增 J716F 专用设备配置？** **UNKNOWN**，取决于实机实验（旋转/VBUS/按键三未证点）；PanelLines 无 Lenovo 条目、禁止移植他机 GPIO。
+9. **不可绕过的技术阻塞？** 若设备为融合锁定量产机且无 OEM 授权路线，则签名层构成硬阻塞（BLOCKED）。Format 已清、接口层（EDL/设备）待授权取证。
 
-## P3 具体实施计划（分步授权门）
-1. **设备只读补证（需连接）**：adb getprop（版本/slot_suffix/bootmode/verifiedbootstate）+ fastboot getvar 只读集（current-slot/unlocked/各 abl·boot·vbmeta·dtbo 分区尺寸）；misc 尾 4KiB 无 root 保持 BLOCKED。
-2. **EDL 受控握手验证（单独授权）**：枚举 9008 端口 → 02 脚本 `-DryRun -ProbeDevice`（Sahara 上传 + 只读读 6 LUN GPT）保存全日志；据此确认 programmer 接受性/授权要求，并判定 abl_b 补齐行为（仍只读探测，不写）。
-3. **签名路线评审（外部决策）**：基于 fuse/模式证据决定是否可探 test-boot；若需 OEM 授权，列为外部协调项；任何路径不造假签名、不绕过安全启动。
-4. **Linux 首启实验（签名层解阻后）**：D(SD)→A(USB) 外置 ESP 冷启，采集 sdcc:/usb:/splash 日志、按压矩阵、菜单方向手测；DTB 先 firmware-default，后验自带 sm8250 DTB 模型命中（`\dtbs\qcom`）。
-5. **板级代码（证据到位后）**：旋转、VBUS、按键译码逐项定性后以 `j716f/tb-j716f-port` 小步提交；保持上游构建逻辑不动，专有固件不出仓库。
+## 3. 证据与位置
+五份 P2 报告（本目录）+ P1 四报告；解析工作区在 NixOS 仓库外 `~/build/env/openabl/p2-work/`；产物在仓库外 `D:\work\artifacts\openabl\`。报告内不含专有二进制（仅哈希/偏移/证书主题）。
 
-## 停止条件
-报告齐（5 份 + 本综合）；不刷 ABL、不改 A/B/GPT/misc/boot 分区、不做 OpenABL 实机启动测试。进 EDL 或任何改变设备状态的操作，先请求用户确认。
+## 4. 风险 / 阻塞项
+- 签名层硬阻塞（假签名+公开链）为当前唯一 BLOCKED 根因；设备未连使 fuse 状态、活动槽、实机 GPT、misc 尾部全 UNKNOWN。
+- 进入 EDL 或任何改变启动状态的操作须另行向用户确认并明确授权范围。
 
-**P2 总评：格式层已闭环 CONFIRMED；信任层 BLOCKED；恢复文件层 CONFIRMED、真机层 LIKELY 但待验；Linux 存储路线已定（外置优先）；板级三项待实机日志。等待 P3 指令。**
+## 5. P3 具体工作安排（待指令）
+1. **授权后取证**：设备连接 → 只读 getprop/getvar 清单补齐设备状态；fuse/安全启动状态只读确认（决定签名路线）。
+2. **EDL 握手验证**（单独授权）：Sahara 上传 prog_firehose_ddr + 只读 GPT 探测（02 脚本 `-DryRun -ProbeDevice`），保存全日志；确立回滚判据后再议任何写入。
+3. **签名路线决策**：工程模式成立→test-boot（先内存后落盘）设计评审；否则须 OEM 授权/官方解锁渠道协调，树内不伪造。
+4. **Linux 首启实验**：SD ESP 冷启（菜单方向、按压矩阵、sdcc 日志）→ USB ESP（VBUS/SCHG 日志链）→ 视结果定板级代码范围。
+5. 本阶段完成即停，等待 P3 指令；不自行刷机/boot 测试。
