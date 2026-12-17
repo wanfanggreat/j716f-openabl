@@ -30,7 +30,7 @@
 - 限制：initrd 在 QEMU 由 EFI stub `initrd=` 文件路径加载（同树测试内核）；OpenABL 生产路径是 LoadFile2（源码已核，QEMU 直启无法测）。QEMU 未验证 OpenABL BLS/LoadFile2/DTB handoff、SDCC/USB、面板/按键；不涉及真机。
 
 ### 可复现测试介质（CONFIRMED）
-- 产物根（NixOS）：`~/build/artifacts/openabl/p3/`；Windows 同步：`D:\work\artifacts\openabl\p3\`（小文件/logs/workfiles/provenance，见下；128MiB 镜像见 `README.md`/`SHA256SUMS`）。
+- 产物根（NixOS）：`~/build/artifacts/openabl/p3/`；Windows 同步：`D:\work\artifacts\openabl\p3\`（含 `j716f-esp.img` 128MiB 镜像与 `README.md`/`SHA256SUMS`/logs/workfiles/provenance 等小文件；镜像哈希双端一致）。
 - `j716f-esp.img`：134,217,728 B（128 MiB），SHA256 `c9e3047170c315aa6576c8ed351e73282272edb7425ac6ed44198af1f25e4dfd`（`.sha256`）。GPT(512B 扇区，ESP 起始 LBA 2048，类型 C12A7328-…，卷标 J716FESP) + FAT32。内容：
   - `\EFI\BOOT\BOOTAA64.EFI` = 生产 Image（`cf826750…`）；`\linux\Image` 同；
   - `\initrd\probe-initrd.cpio.gz`（1,535 B，SHA256 `a174dec9…`；`/init` 静态 aarch64，打印标记后 poweroff，不碰内部存储）；
